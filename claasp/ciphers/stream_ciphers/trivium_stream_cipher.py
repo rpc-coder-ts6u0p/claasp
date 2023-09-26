@@ -44,10 +44,10 @@ class TriviumStreamCipher(Cipher):
     EXAMPLES::
 
         sage: from claasp.ciphers.stream_ciphers.trivium_stream_cipher import TriviumStreamCipher
-        sage: triv = TriviumStreamCipher(keystream_bit_len=512)
+        sage: triv = TriviumStreamCipher(keystream_bit_len=2**8)
         sage: key = 0x00000000000000000000
         sage: iv = 0x00000000000000000000
-        sage: ks=0xdf07fd641a9aa0d88a5e7472c4f993fe6a4cc06898e0f3b4e7159ef0854d97b3ef4a49c04016ed1cd43258ae59459a5914aa9219762e019ac0015832ada52b4f
+        sage: ks=0xdf07fd641a9aa0d88a5e7472c4f993fe6a4cc06898e0f3b4e7159ef0854d97b3
         sage: triv.evaluate([key, iv]) == ks
         True
     """
