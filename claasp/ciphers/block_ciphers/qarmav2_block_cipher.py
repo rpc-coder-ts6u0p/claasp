@@ -133,17 +133,17 @@ class QARMAv2BlockCipher(Cipher):
         lfsr_matrix[44][0] = 1
         lfsr_matrix[63][0] = 1
                             
-        inverse_state_permutation = []
+        state_permutation = []
         for i in self.state_shuffle:
-            inverse_state_permutation += list(range(4*i, 4*i + 4))
-        state_permutation = [inverse_state_permutation.index(i) for i in range(self.LAYER_BLOCK_SIZE)]
+            state_permutation += list(range(4*i, 4*i + 4))
+        inverse_state_permutation = [state_permutation.index(i) for i in range(self.LAYER_BLOCK_SIZE)]
             
         tweak_permutation = []
         inverse_permutation=[]
         for i in self.tweak_permutations[number_of_layers]:
             inverse_permutation += list(range(4*i, 4*i + 4))
         direct_permutation = [inverse_permutation.index(i) for i in range(self.TWEAK_BLOCK_SIZE)]
-        tweak_permutation = [inverse_permutation, direct_permutation]
+        tweak_permutation = [direct_permutation, inverse_permutation]
         
         exchange_rows_permutation = list(range(64,96)) + list(range(32, 64)) + list(range(32)) + list(range(96, 128))
                                               
@@ -151,45 +151,27 @@ class QARMAv2BlockCipher(Cipher):
         self.add_round()
         
         #Tweak initialization
-        tweak_0 = self.add_permutation_component([INPUT_TWEAK],
-                                                 [[i for i in range(self.TWEAK_BLOCK_SIZE)]],
-                                                 self.TWEAK_BLOCK_SIZE,
-                                                 tweak_permutation[1])
+        tweak_0 = [[INPUT_TWEAK],[tweak_permutation[1]]]
         for j in range(1, number_of_rounds-1):
-            perm_tweak = self.add_permutation_component([tweak_0.id],
-                                                     [[i for i in range(self.TWEAK_BLOCK_SIZE)]],
-                                                     self.TWEAK_BLOCK_SIZE,
-                                                     tweak_permutation[1])
-            tweak_0 = perm_tweak
+            perm_tweak = [tweak_0[1][0][i] for i in tweak_permutation[1]]
+            tweak_0[1][0] = perm_tweak
         if tweak_bit_size == self.TWEAK_BLOCK_SIZE:
-            tweak_1 = self.add_permutation_component([INPUT_TWEAK],
-                                                     [[i for i in range(self.TWEAK_BLOCK_SIZE)]],
-                                                     self.TWEAK_BLOCK_SIZE,
-                                                     tweak_permutation[1])
+            tweak_1 = [[INPUT_TWEAK], [tweak_permutation[1]]]
         else:
-            tweak_1 = self.add_permutation_component([INPUT_TWEAK],
-                                                     [[i for i in range(self.TWEAK_BLOCK_SIZE, 2*self.TWEAK_BLOCK_SIZE)]],
-                                                     self.TWEAK_BLOCK_SIZE,
-                                                     [i for i in range(self.TWEAK_BLOCK_SIZE)])
+            tweak_1 = [[INPUT_TWEAK], [list(range(self.TWEAK_BLOCK_SIZE, 2*self.TWEAK_BLOCK_SIZE))]]
         tweak_state = [tweak_0, tweak_1]
         
         #Key initialization
-        key_0 = self.add_permutation_component([INPUT_KEY],
-                                               [[i for i in range(self.KEY_BLOCK_SIZE)]],
-                                               self.KEY_BLOCK_SIZE,
-                                               [i for i in range(self.KEY_BLOCK_SIZE)])
+        key_0 = [[INPUT_KEY], [list(range(self.KEY_BLOCK_SIZE))]]
         if key_bit_size == 2*self.KEY_BLOCK_SIZE:
-            key_1 = self.add_permutation_component([INPUT_KEY],
-                                                   [[i for i in range(self.KEY_BLOCK_SIZE, 2*self.KEY_BLOCK_SIZE)]],
-                                                   self.KEY_BLOCK_SIZE,
-                                                   [i for i in range(self.KEY_BLOCK_SIZE)])
+            key_1 = [[INPUT_KEY], [list(range(self.KEY_BLOCK_SIZE, 2*self.KEY_BLOCK_SIZE))]]
         elif key_bit_size == self.KEY_BLOCK_SIZE:
             key_1 = key_0
         else:
-            key_1 = self.add_permutation_component([INPUT_KEY, majority_function(INPUT_KEY).id],
-                                                   [[i for i in range(self.KEY_BLOCK_SIZE, 3*self.KEY_BLOCK_SIZE//2)], [i for i in range(self.KEY_BLOCK_SIZE//2)]],
-                                                   self.KEY_BLOCK_SIZE,
-                                                   [i for i in range(self.KEY_BLOCK_SIZE)])
+            next_key = self.add_permutation_component([INPUT_KEY, majority_function(INPUT_KEY).id], 
+                                                      [list(range(self.KEY_BLOCK_SIZE, 3*self.KEY_BLOCK_SIZE//2)), list(range(self.KEY_BLOCK_SIZE//2))],
+                                                      list(range(self.KEY_BLOCK_SIZE)))
+            key_1 = [[next_key.id], [list(range(self.KEY_BLOCK_SIZE))]]
         key_state = [key_0, key_1]
         
         #Round constants initialization
@@ -208,9 +190,9 @@ class QARMAv2BlockCipher(Cipher):
                 round_constant_1 = self.update_constants(round_constant_0)
                 round_constant.append(round_constant_1)
         
-        first_round_add_round_key = self.add_XOR_component([key_state[0].id, INPUT_PLAINTEXT],
-                                                           [[i for i in range(self.KEY_BLOCK_SIZE)],
-                                                           list(range(self.CIPHER_BLOCK_SIZE))[::-1]],
+        first_round_add_round_key = self.add_XOR_component(key_state[0][0]+[INPUT_PLAINTEXT],
+                                                           key_state[0][1]+
+                                                           [list(range(self.CIPHER_BLOCK_SIZE))[::-1]],
                                                            self.CIPHER_BLOCK_SIZE)
                                                      
         first_round_sboxes = []
@@ -231,34 +213,24 @@ class QARMAv2BlockCipher(Cipher):
             
             round_key_shuffle = []
             for l in range(number_of_layers):
-                xor = self.add_XOR_component([round_output.id, 
-                                              key_state[round_number%2].id, 
-                                              tweak_state[round_number%2].id, 
-                                              round_constant[(round_number - 1)*number_of_layers + l].id],
-                                             [[i for i in range(64*l, 64*l + 64)], 
-                                              [i for i in range(64*l, 64*l + 64)], 
-                                              [i for i in range(64*l, 64*l + 64)], 
-                                              [i for i in range(64)]],
+                xor = self.add_XOR_component([round_output.id]+ 
+                                              key_state[round_number%2][0]+ 
+                                              tweak_state[round_number%2][0]+ 
+                                              [round_constant[(round_number - 1)*number_of_layers + l].id],
+                                             [[i for i in range(64*l, 64*l + 64)]]+ 
+                                              key_state[round_number%2][1]+ 
+                                              tweak_state[round_number%2][1]+
+                                              [[i for i in range(64)]],
                                              self.LAYER_BLOCK_SIZE)
                 round_key_shuffle.append(xor)
                 
-            tweak_state[round_number%2] = self.add_permutation_component([tweak_state[round_number%2].id],
-                                                                         [[i for i in range(self.TWEAK_BLOCK_SIZE)]],
-                                                                         self.TWEAK_BLOCK_SIZE,
-                                                                         tweak_permutation[round_number%2])
+            perm_tweak = [tweak_state[round_number%2][1][0][i] for i in tweak_permutation[round_number%2]]
+            tweak_state[round_number%2][1][0] = perm_tweak
                                   
-            round_state_shuffle = []
-            for l in range(number_of_layers):
-                shuffled_state = self.add_permutation_component([round_key_shuffle[l].id],
-                                                                [[i for i in range(self.LAYER_BLOCK_SIZE)]],
-                                                                self.LAYER_BLOCK_SIZE,
-                                                                state_permutation)
-                round_state_shuffle.append(shuffled_state)
-                
             round_state_rotate = []
             for l in range(number_of_layers):
                 for col in range(4):
-                    round_state_rotate.extend(self.M_function([round_state_shuffle[l].id for i in range(4)], [[i for i in range(4*col+16*j, 4*col+16*j+4)] for j in range(4)]))
+                    round_state_rotate.extend(self.M_function([round_key_shuffle[l].id for i in range(4)], [[state_permutation[i]+4*col+16*j for i in range(4)] for j in range(4)]))
                 
             round_sboxes = []
             for l in range(number_of_layers):
@@ -270,13 +242,8 @@ class QARMAv2BlockCipher(Cipher):
                     round_sboxes.append(sbox)
                                                             
             if number_of_layers == 2 and (number_of_rounds - round_number)%2 == 0:
-                exchanging_rows = self.add_permutation_component([round_sboxes[i].id for i in range(self.NUM_SBOXES)],
-                                                                 [[i for i in range(self.SBOX_BIT_SIZE)] for j in range(self.NUM_SBOXES)],
-                                                                 self.CIPHER_BLOCK_SIZE,
-                                                                 exchange_rows_permutation)
-                                                 
-                round_output = self.add_round_output_component([exchanging_rows.id],
-                                                               [[i for i in range(self.CIPHER_BLOCK_SIZE)]],
+                round_output = self.add_round_output_component([round_sboxes[i//self.NUM_SBOXES].id for i in exchange_rows_permutation],
+                                                               [[i % self.NUM_SBOXES] for i in exchange_rows_permutation],
                                                                self.CIPHER_BLOCK_SIZE)
             else:
                 round_output = self.add_round_output_component([round_sboxes[i].id for i in range(self.NUM_SBOXES)],
@@ -301,29 +268,25 @@ class QARMAv2BlockCipher(Cipher):
             beta_1 = self.update_constants(beta_0)
             beta.append(beta_1)
         if number_of_layers == 2:
-            key_state[0] = self.add_XOR_component([key_state[0].id, alpha[0].id, alpha[1].id],
-                                                  [[i for i in range(self.KEY_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)]],
-                                                  self.KEY_BLOCK_SIZE)
-            key_state[1] = self.add_XOR_component([key_state[1].id, beta[0].id, beta[1].id],
-                                                  [[i for i in range(self.KEY_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)]],
-                                                  self.KEY_BLOCK_SIZE)
+            key_state[0] = [[self.add_XOR_component(key_state[0][0]+[alpha[0].id, alpha[1].id],
+                                                  key_state[0][1]+[[i for i in range(self.LAYER_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)]],
+                                                  self.KEY_BLOCK_SIZE).id], [list(range(self.LAYER_BLOCK_SIZE))]]
+            key_state[1] = [[self.add_XOR_component(key_state[1][0]+[beta[0].id, beta[1].id],
+                                                  key_state[1][0]+[[i for i in range(self.LAYER_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)]],
+                                                  self.KEY_BLOCK_SIZE).id], [list(range(self.LAYER_BLOCK_SIZE))]]
         else:
-            key_state[0] = self.add_XOR_component([key_state[0].id, alpha[0].id],
-                                                  [[i for i in range(self.KEY_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)]],
-                                                  self.KEY_BLOCK_SIZE)
-            key_state[1] = self.add_XOR_component([key_state[1].id, beta[0].id],
-                                                  [[i for i in range(self.KEY_BLOCK_SIZE)], [i for i in range(self.LAYER_BLOCK_SIZE)]],
-                                                  self.KEY_BLOCK_SIZE)
+            key_state[0] = [[self.add_XOR_component(key_state[0][0]+[alpha[0].id],
+                                                  key_state[0][1]+[[i for i in range(self.LAYER_BLOCK_SIZE)]],
+                                                  self.KEY_BLOCK_SIZE).id], [list(range(self.LAYER_BLOCK_SIZE))]]
+            key_state[1] = [[self.add_XOR_component(key_state[1][0]+[beta[0].id],
+                                                  key_state[1][0]+[[i for i in range(self.LAYER_BLOCK_SIZE)]],
+                                                  self.KEY_BLOCK_SIZE).id], [list(range(self.LAYER_BLOCK_SIZE))]]
                                               
         
         round_state_shuffle = []
         for l in range(number_of_layers):
-            shuffled_state = self.add_permutation_component([round_output.id],
-                                                            [[i for i in range(64*l, 64*l + 64)]],
-                                                            self.LAYER_BLOCK_SIZE,
-                                                            state_permutation)
-            mixed_shuffled_state = self.add_XOR_component([shuffled_state.id, W[(number_of_rounds + 1)%2].id],
-                                                          [[i for i in range(self.LAYER_BLOCK_SIZE)], [i for i in range(64*l, 64*l + 64)]],
+            mixed_shuffled_state = self.add_XOR_component([round_output.id, W[(number_of_rounds + 1)%2][0]],
+                                                          [[state_permutation[i] + 64*l for i in range(64)], [i for i in range(64*l, 64*l + 64)]],
                                                           self.LAYER_BLOCK_SIZE)
             round_state_shuffle.append(mixed_shuffled_state)
                 
@@ -335,38 +298,27 @@ class QARMAv2BlockCipher(Cipher):
         central_keyed_state = []
         for l in range(number_of_layers):
             for w in range(16):
-                central_xor = self.add_XOR_component([round_state_rotate[int(w/4)+4*(w%4)+16*l], W[(number_of_rounds)%2].id],
+                central_xor = self.add_XOR_component([round_state_rotate[int(w/4)+4*(w%4)+16*l], W[(number_of_rounds)%2][0]],
                                                      [[i for i in range(4)], [i for i in range(64*l + 4*w, 64*l + 4*w + 4)]],
                                                      self.WORD_SIZE)
                 central_keyed_state.append(central_xor)
         
-        central_shuffled_state = []
-        for l in range(number_of_layers):
-            shuffled_state = self.add_permutation_component([central_keyed_state[16*l + i].id for i in range(16)],
-                                                            [[i for i in range(4)] for j in range(16)],
-                                                            self.LAYER_BLOCK_SIZE,
-                                                            inverse_state_permutation)
-            central_shuffled_state.append(shuffled_state)
-            
-        round_output = self.add_round_output_component([central_shuffled_state[i].id for i in range(number_of_layers)],
-                                                       [[i for i in range(self.LAYER_BLOCK_SIZE)] for j in range(number_of_layers)],
+        round_output = self.add_round_output_component([central_keyed_state[inverse_state_permutation[i] // 4].id for i in range(64 * number_of_layers)],
+                                                       [[inverse_state_permutation[j % 4]] for j in range(64 * number_of_layers)],
                                                        self.CIPHER_BLOCK_SIZE)
                                                        
         #Inverse encryption
         for round_number in list(range(1, number_of_rounds+1))[::-1]:
                                
             if number_of_layers == 2 and (number_of_rounds - round_number)%2 == 0:
-                exchanging_rows = self.add_permutation_component([round_output.id],
-                                                                 [[i for i in range(self.CIPHER_BLOCK_SIZE)]],
-                                                                 self.CIPHER_BLOCK_SIZE,
-                                                                 exchange_rows_permutation)
+                exchanging_rows = exchange_rows_permutation
             else:
-                exchanging_rows = round_output
+                exchanging_rows = list(range(self.CIPHER_BLOCK_SIZE))
                               
             round_sboxes = []
             for sb in range(self.NUM_SBOXES):
-                sbox = self.add_SBOX_component([exchanging_rows.id],
-                                               [[i for i in range(4*sb, 4*sb + 4)]],
+                sbox = self.add_SBOX_component([round_output.id],
+                                               [[exchanging_rows[i] for i in range(4*sb, 4*sb + 4)]],
                                                self.SBOX_BIT_SIZE, 
                                                self.inverse_sbox)
                 round_sboxes.append(sbox)
@@ -376,55 +328,47 @@ class QARMAv2BlockCipher(Cipher):
                 for col in range(4):
                     round_state_rotate.extend(self.M_function([round_sboxes[col+4*i+16*l].id for i in range(4)], [[i for i in range(4)] for j in range(4)]))
                 
-            round_state_shuffle = []
-            for l in range(number_of_layers):
-                shuffled_state = self.add_permutation_component([round_state_rotate[int(i/4)+4*(i%4)+16*l] for i in range(16)],
-                                                 [[i for i in range(4)] for j in range(16)],
-                                                 self.LAYER_BLOCK_SIZE,
-                                                 inverse_state_permutation)
-                round_state_shuffle.append(shuffled_state)
-                                
             round_key_shuffle = []
             if round_number == 1:
                 for l in range(number_of_layers):
-                    xor = self.add_XOR_component([round_state_shuffle[l].id, 
-                                                  key_state[(round_number + 1)%2].id, 
-                                                  INPUT_TWEAK, 
-                                                  round_constant[(round_number - 1)*number_of_layers + l].id],
-                                                 [[i for i in range(self.LAYER_BLOCK_SIZE)], 
-                                                  [i for i in range(64*l, 64*l + 64)], 
-                                                  [i for i in range((self.LAYER_BLOCK_SIZE)*l, (self.LAYER_BLOCK_SIZE)*(l+1))], 
-                                                  [i for i in range(64)]],
-                                                 self.LAYER_BLOCK_SIZE)
-                    round_key_shuffle.append(xor)
+                    for col in range(4):
+                        xor = self.add_XOR_component([round_state_rotate[int(i/4)+4*(i%4)+16*l]]+ 
+                                                      key_state[(round_number + 1)%2][0]+ 
+                                                      [INPUT_TWEAK, 
+                                                      round_constant[(round_number - 1)*number_of_layers + l].id],
+                                                     [[i for i in range(16)]]+ 
+                                                      [[key_state[(round_number + 1)%2][1][i] for i in state_permutation][16*col:16*(col+1)]]+ 
+                                                      [[state_permutation[i]+(self.LAYER_BLOCK_SIZE)*l for i in range(self.LAYER_BLOCK_SIZE)][16*col:16*(col+1)]]+ 
+                                                      [[state_permutation[i] for i in range(64)][16*col:16*(col+1)]],
+                                                     self.LAYER_BLOCK_SIZE)
+                        round_key_shuffle.append(xor)
             else:
                 for l in range(number_of_layers):
-                    xor = self.add_XOR_component([round_state_shuffle[l].id, 
-                                                  key_state[(round_number + 1)%2].id, 
-                                                  tweak_state[(round_number + 1)%2].id, 
-                                                  round_constant[(round_number - 1)*number_of_layers + l].id],
-                                                 [[i for i in range(self.LAYER_BLOCK_SIZE)], 
-                                                  [i for i in range(64*l, 64*l + 64)], 
-                                                  [i for i in range(64*l, 64*l + 64)], 
-                                                  [i for i in range(64)]],
-                                                 self.LAYER_BLOCK_SIZE)
-                    round_key_shuffle.append(xor)
-                    
-                tweak_state[(round_number + 1)%2] = self.add_permutation_component([tweak_state[(round_number + 1)%2].id],
-                                                                             [[i for i in range(self.TWEAK_BLOCK_SIZE)]],
-                                                                             self.TWEAK_BLOCK_SIZE,
-                                                                             tweak_permutation[(round_number + 1)%2])
+                    for col in range(4):
+                        xor = self.add_XOR_component([round_state_rotate[int(i/4)+4*(i%4)+16*l]]+ 
+                                                      key_state[(round_number + 1)%2][0]+ 
+                                                      tweak_state[(round_number + 1)%2][0]+ 
+                                                      [round_constant[(round_number - 1)*number_of_layers + l].id],
+                                                     [[i for i in range(16)]]+ 
+                                                      [[key_state[(round_number + 1)%2][1][i] for i in state_permutation][16*col:16*(col+1)]]+ 
+                                                      [[tweak_state[(round_number + 1)%2][1][i] for i in state_permutation][16*col:16*(col+1)]]+ 
+                                                      [[state_permutation[i] for i in range(64)][16*col:16*(col+1)]],
+                                                     16)
+                        round_key_shuffle.append(xor)
+                
+                perm_tweak = [tweak_state[(round_number + 1)%2][1][0][i] for i in tweak_permutation[(round_number + 1)%2]]
+                tweak_state[(round_number + 1)%2][1][0] = perm_tweak
             if round_number != 1:                                  
-                round_output = self.add_round_output_component([round_key_shuffle[i].id for i in range(number_of_layers)],
-                                                               [[i for i in range(self.LAYER_BLOCK_SIZE)] for j in range(number_of_layers)],
+                round_output = self.add_round_output_component([round_key_shuffle[inverse_state_permutation[i%64]//16+16*(i//64)].id for i in range(64 * number_of_layers)],
+                                                               [[inverse_state_permutation[i%64]%16] for i in range(64 * number_of_layers)],
                                                                self.CIPHER_BLOCK_SIZE)                 
                    
                 self.add_round()
             else:
-                round_output = self.add_permutation_component([round_key_shuffle[i].id for i in range(number_of_layers)],
-                                                              [[i for i in range(self.LAYER_BLOCK_SIZE)] for j in range(number_of_layers)],
+                round_output = self.add_permutation_component([round_key_shuffle[i].id for i in range(4 * number_of_layers)],
+                                                              [[i for i in range(16)] for j in range(4 * number_of_layers)],
                                                               self.CIPHER_BLOCK_SIZE,
-                                                              [i for i in range(self.CIPHER_BLOCK_SIZE)])
+                                                              state_permutation)
                                                       
         #Last round different from others          
         last_round_sboxes = []
@@ -502,34 +446,34 @@ class QARMAv2BlockCipher(Cipher):
         return tmp
         
     def o_function(self, key):
-        key_new = []
-        key_rot_0 = self.add_rotate_component([key[0].id],
-                                              [[i for i in range(self.KEY_BLOCK_SIZE)]],
+        key_rot_0 = self.add_rotate_component(key[0][0],
+                                              key[0][1],
                                               self.KEY_BLOCK_SIZE,
                                               1)
-        key_shift_0 = self.add_SHIFT_component([key[0].id],
-                                               [[i for i in range(self.KEY_BLOCK_SIZE)]],
+        key_shift_0 = self.add_SHIFT_component(key[0][0],
+                                               key[0][1],
                                                self.KEY_BLOCK_SIZE,
                                                self.KEY_BLOCK_SIZE-1)
-        key_new.append(self.add_XOR_component([key_rot_0.id, key_shift_0.id],
+        key_1 = [[self.add_XOR_component([key_rot_0.id, key_shift_0.id],
                                               [[i for i in range(self.KEY_BLOCK_SIZE)], [i for i in range(self.KEY_BLOCK_SIZE)]],
-                                              self.KEY_BLOCK_SIZE))
+                                              self.KEY_BLOCK_SIZE).id], [list(range(self.KEY_BLOCK_SIZE))]]
         
-        key_lshift_1 = self.add_SHIFT_component([key[1].id],
-                                                [[i for i in range(self.KEY_BLOCK_SIZE)]],
+        key_lshift_1 = self.add_SHIFT_component(key[1][0],
+                                                key[1][1],
                                                 self.KEY_BLOCK_SIZE,
                                                 -1)
         key_rshift_1 = self.add_SHIFT_component([key_lshift_1.id],
                                                 [[i for i in range(self.KEY_BLOCK_SIZE)]],
                                                 self.KEY_BLOCK_SIZE,
                                                 self.KEY_BLOCK_SIZE-1)
-        key_rotated_1 = self.add_XOR_component([key[1].id, key_rshift_1.id],
-                                               [[i for i in range(self.KEY_BLOCK_SIZE)], [i for i in range(self.KEY_BLOCK_SIZE)]],
+        key_rotated_1 = self.add_XOR_component(key[1][0]+[key_rshift_1.id],
+                                               key[1][1]+[[i for i in range(self.KEY_BLOCK_SIZE)]],
                                                self.KEY_BLOCK_SIZE)
-        key_new.append(self.add_rotate_component([key_rotated_1.id],
+        key_2 = [[self.add_rotate_component([key_rotated_1.id],
                                                  [[i for i in range(self.KEY_BLOCK_SIZE)]],
                                                  self.KEY_BLOCK_SIZE,
-                                                 -1))  
+                                                 -1).id], [list(range(self.KEY_BLOCK_SIZE))]]
+        key_new = [key_1, key_2]
         return(key_new)
         
     def M_function(self, input_ids, input_pos):
